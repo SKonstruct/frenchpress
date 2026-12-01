@@ -12,12 +12,7 @@ import java.util.prefs.Preferences;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * The store's job is to make a tampered or planted credential file unusable
- * while keeping a genuine one readable across launches, so that is what these
- * assert. The key lives in {@link Preferences}, which is per-user and shared
- * with a real installation, so it is saved and restored around every test.
- */
+/** The key lives in per-user {@link Preferences} shared with a real install, so it is saved and restored per test. */
 public class FileCredentialStoreTest {
 
     private static final String PREF_KEY = "frenchpress_aes_key_v2";
@@ -77,7 +72,6 @@ public class FileCredentialStoreTest {
     public void tamperedCiphertextIsRejectedAndDiscarded() throws Exception {
         store().save("account=knight\nrefreshToken=abc123\n");
         String onDisk = Files.readString(credFile).strip();
-        // Flip one base64 character in the ciphertext body, past the IV.
         int at = onDisk.length() - 5;
         char replacement = onDisk.charAt(at) == 'A' ? 'B' : 'A';
         Files.writeString(credFile, onDisk.substring(0, at) + replacement + onDisk.substring(at + 1));
@@ -103,8 +97,7 @@ public class FileCredentialStoreTest {
         String legacy = "account=knight\nrefreshToken=abc123\n";
         Files.writeString(credFile, legacy);
 
-        // load() strips the file, so the trailing newline does not survive; Properties
-        // parsing does not care, and nothing else reads this blob.
+        // load() strips the trailing newline; Properties parsing does not care.
         assertEquals(legacy.strip(), store().load(), "a pre-encryption file must still log the user in");
 
         String onDisk = Files.readString(credFile);

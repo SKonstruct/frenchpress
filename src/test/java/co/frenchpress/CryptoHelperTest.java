@@ -9,12 +9,7 @@ import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * These cover the hand-written replacements for javasteam's crypto (the shade
- * strips the upstream classes, so these are what actually run). Steam's own
- * protocol weaknesses are deliberately not asserted against — see the javadoc on
- * {@link CryptoHelper#symmetricDecrypt(byte[], byte[])}.
- */
+/** Covers the hand-written crypto replacements; the shade strips upstream's, so these are what run. */
 public class CryptoHelperTest {
 
     private static byte[] key() {
@@ -51,8 +46,7 @@ public class CryptoHelperTest {
     public void bothDirectionsRejectAShortKey() {
         byte[] shortKey = new byte[16];
         byte[] input = new byte[32];
-        // Checked CryptoException, not an unchecked throw that would escape
-        // NetFilterEncryption's handling and kill the network thread.
+        // Checked: an unchecked throw would escape NetFilterEncryption and kill the network thread.
         assertThrows(in.dragonbra.javasteam.util.crypto.CryptoException.class,
                 () -> CryptoHelper.symmetricEncrypt(input, shortKey));
         assertThrows(in.dragonbra.javasteam.util.crypto.CryptoException.class,
@@ -90,7 +84,7 @@ public class CryptoHelperTest {
 
     @Test
     public void crcHashMatchesTheUpstreamLittleEndianEncoding() {
-        // CRC32("123456789") == 0xCBF43926, written low byte first.
+        // Low byte first.
         byte[] hash = CryptoHelper.crcHash("123456789".getBytes(StandardCharsets.UTF_8));
         assertEquals("2639f4cb", HexFormat.of().formatHex(hash));
     }

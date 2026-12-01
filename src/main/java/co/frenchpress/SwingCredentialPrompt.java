@@ -6,17 +6,9 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 
-/**
- * Built-in {@link CredentialPrompt} for desktop (Linux/macOS/Windows) JVM
- * environments where AWT/Swing is present and a display is available.
- *
- * <p>Not instantiated on Android or headless servers — {@link #createIfSupported}
- * returns {@code null} in those environments so the caller can fall through to
- * a different strategy.
- */
+/** Desktop fallback prompt; {@link #createIfSupported} returns null without AWT/Swing or a display. */
 public final class SwingCredentialPrompt implements CredentialPrompt {
 
-  /** Pixels per QR module, and the quiet zone around the code in modules. */
   private static final int MODULE_PX = 6;
   private static final int QUIET_MODULES = 4;
 
@@ -27,10 +19,6 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
   private JLabel qrLabel;
   private JTextField urlField;
 
-  /**
-   * @return a new instance if AWT/Swing is present and a display is available,
-   *         otherwise {@code null}
-   */
   static SwingCredentialPrompt createIfSupported () {
     try {
       if (GraphicsEnvironment.isHeadless()) return null;
@@ -41,9 +29,6 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // CredentialPrompt
-  // -------------------------------------------------------------------------
 
   @Override public void showSignIn (String challengeUrl, String qrModules) {
     SwingUtilities.invokeLater(() -> {
@@ -72,9 +57,6 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     return cancelled;
   }
 
-  // -------------------------------------------------------------------------
-  // Dialog
-  // -------------------------------------------------------------------------
 
   private void buildDialog () {
     dialog = new JDialog((Frame) null, "Steam Sign-in — Spiral Knights", false);
@@ -120,7 +102,6 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     }
   }
 
-  /** Draws the module grid black on white with a quiet zone, {@link #MODULE_PX} pixels per module. */
   static BufferedImage render (String qrModules) {
     String[] rows = qrModules.split("\n");
     int size = (rows.length + 2 * QUIET_MODULES) * MODULE_PX;

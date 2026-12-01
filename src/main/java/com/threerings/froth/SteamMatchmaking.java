@@ -2,11 +2,7 @@ package com.threerings.froth;
 
 import java.util.logging.Logger;
 
-/**
- * Shim — SK references these enums/callback interfaces as types but never
- * invokes any method here, so the bodies all throw rather than pretend to
- * succeed.
- */
+/** Shim: SK uses only the types; methods throw rather than pretend to succeed. */
 public class SteamMatchmaking
 {
   private static final Logger log = Logger.getLogger(SteamMatchmaking.class.getName());

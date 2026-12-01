@@ -16,14 +16,7 @@ import java.security.NoSuchProviderException;
 import java.security.SecureRandom;
 import java.security.spec.AlgorithmParameterSpec;
 
-/**
- * CipherSpi for "RSA/None/PKCS1Padding" that simply forwards to a JDK-provided
- * RSA cipher. Registered by {@link FrenchpressJceProvider}; instantiated by the
- * JCE via its public no-arg constructor.
- *
- * <p>RSA has no chaining, so "None" (BouncyCastle) and "ECB" (JDK) are the same
- * operation — this class exists only to bridge the two spellings.
- */
+/** "RSA/None/PKCS1Padding" forwarded to the JDK's RSA/ECB: RSA has no chaining, so only the spelling differs. */
 public final class RsaNoneCipherSpi extends CipherSpi {
 
     private static final String DELEGATE = "RSA/ECB/PKCS1Padding";
@@ -31,10 +24,8 @@ public final class RsaNoneCipherSpi extends CipherSpi {
     private final Cipher delegate;
 
     public RsaNoneCipherSpi() throws GeneralSecurityException {
-        // Pinned to the JDK provider. An unqualified lookup would hand the actual RSA
-        // to whichever provider ranks first in the JVM -- including one installed by
-        // other code in this process -- even though our caller asked for us by name.
-        // (There is no recursion risk either way: we never register RSA/ECB.)
+        // Pinned to the JDK provider: an unqualified lookup would hand the RSA to whichever provider ranks first,
+        // including one installed by other code in this process.
         Cipher jdk;
         try {
             jdk = Cipher.getInstance(DELEGATE, "SunJCE");
@@ -44,10 +35,8 @@ public final class RsaNoneCipherSpi extends CipherSpi {
         this.delegate = jdk;
     }
 
-    // Unreachable while the provider registers only the full three-part name, but
-    // they must refuse rather than accept-and-ignore: silently answering to
-    // "RSA/GCM/OAEPPadding" with PKCS#1 v1.5 is exactly the kind of downgrade a
-    // later broadening of that registration would introduce.
+    // Unreachable today, but must refuse rather than ignore: answering "RSA/GCM/OAEPPadding" with PKCS#1 v1.5
+    // would be a downgrade if the registration is ever broadened.
 
     @Override protected void engineSetMode(String mode) throws NoSuchAlgorithmException {
         if (!"None".equalsIgnoreCase(mode) && !"ECB".equalsIgnoreCase(mode)) {

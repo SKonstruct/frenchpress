@@ -2,11 +2,7 @@ package com.threerings.froth;
 
 import java.nio.ByteBuffer;
 
-/**
- * Shim — SK references the enums and callback interfaces here as types but
- * the client never invokes any game-server method. Methods throw rather than
- * pretend to succeed.
- */
+/** Shim: SK uses only the types; methods throw rather than pretend to succeed. */
 public class SteamGameServer
 {
   public enum ServerMode {

@@ -12,7 +12,6 @@ class SwingCredentialPromptTest {
   @Test
   void theCodeIsDrawnBlackOnWhiteWithAQuietZone () {
     BufferedImage img = SwingCredentialPrompt.render("10\n01");
-    // 2 modules + 4 quiet modules each side, 6 px per module
     assertEquals(60, img.getWidth());
     assertEquals(60, img.getHeight());
     assertEquals(WHITE, img.getRGB(0, 0) & 0xFFFFFF);

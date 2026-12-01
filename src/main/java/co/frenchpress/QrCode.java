@@ -15,11 +15,6 @@ final class QrCode {
 
   private QrCode () {}
 
-  /**
-   * @return one row per line, {@code '1'} for a dark module and {@code '0'} for a light one,
-   *         with no quiet zone
-   * @throws IllegalArgumentException if {@code text} cannot be encoded
-   */
   static String encode (String text) {
     Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
     hints.put(EncodeHintType.MARGIN, 0);

@@ -22,34 +22,20 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * Default {@link CredentialStore}: a single file in a private directory,
- * locked to owner-only permissions where the filesystem supports POSIX modes.
+ * Default store: one owner-only file at {@code $FRENCHPRESS_CRED_FILE}, else
+ * {@code $XDG_DATA_HOME/frenchpress/steam.creds}, else {@code ~/.local/share/frenchpress/steam.creds}.
  *
- * <p>Location, in order of precedence:
- * <ol>
- *   <li>{@code FRENCHPRESS_CRED_FILE} env var (absolute path), else</li>
- *   <li>{@code $XDG_DATA_HOME/frenchpress/steam.creds}, else</li>
- *   <li>{@code ~/.local/share/frenchpress/steam.creds}</li>
- * </ol>
- *
- * <p><b>What the encryption here is and is not.</b> The blob is sealed with
- * AES-256-GCM, but the key lives in {@link Preferences} under the same user
- * account — and on the mobile hosts, inside the same app container as the
- * file. Anyone who can read the credential file can read the key, so this
- * defends against a casual copy of one file, not against an attacker with
- * access to the container, a device backup, or a full-directory export. What
- * it does buy unconditionally is <i>integrity</i>: a modified or planted file
- * fails the GCM tag and is discarded rather than logged in with. A host that
- * needs real confidentiality should inject a Keychain/Keystore-backed
- * implementation through the {@link CredentialStore} SPI.
+ * <p>Sealed with AES-256-GCM, but the key lives in {@link Preferences} beside the file (same app container on
+ * mobile), so this stops a casual copy of one file, not a container or backup export. It does guarantee
+ * integrity: a modified or planted file fails the GCM tag and is discarded. Real confidentiality needs a
+ * Keychain/Keystore store through the {@link CredentialStore} SPI.
  */
 public final class FileCredentialStore implements CredentialStore {
 
   private static final Logger log = Logger.getLogger(FileCredentialStore.class.getName());
 
-  /** Current key: AES-256. */
   private static final String PREF_KEY = "frenchpress_aes_key_v2";
-  /** Pre-2026 key: AES-128. Read once during migration, then removed. */
+  /** Legacy AES-128 key: read once for migration, then removed. */
   private static final String LEGACY_PREF_KEY = "frenchpress_aes_key";
 
   private static final int IV_BYTES = 12;
@@ -67,7 +53,7 @@ public final class FileCredentialStore implements CredentialStore {
     this(defaultPath());
   }
 
-  /** Test seam: use an explicit location instead of the env-derived one. */
+  /** Test seam. */
   FileCredentialStore (Path file) {
     this.file = file;
   }
@@ -81,9 +67,7 @@ public final class FileCredentialStore implements CredentialStore {
       String plain = decryptWith(currentKey(), blob);
       if (plain != null) return plain;
 
-      // One-time migration from the AES-128 key, or from the pre-encryption
-      // plaintext format. Anything else failed authentication: discard it
-      // rather than hand an unverified blob back as credentials.
+      // Migrates the AES-128 or plaintext formats; anything else failed authentication and is discarded.
       String migrated = readLegacy(blob);
       if (migrated == null) {
         log.warning("[frenchpress] stored credentials failed authentication; discarding");
@@ -106,9 +90,7 @@ public final class FileCredentialStore implements CredentialStore {
       Path dir = file.getParent();
       if (dir != null) createDirectory(dir);
 
-      // Write to a sibling temp file created owner-only *before* it holds any
-      // ciphertext, then rename over the target. Truncating the real file in
-      // place would destroy a good token if encryption or the write failed.
+      // Owner-only temp file, then rename: truncating in place would destroy a good token if the write failed.
       Files.deleteIfExists(tmp);
       createOwnerOnly(tmp);
       Files.writeString(tmp, encrypt(data));
@@ -123,8 +105,7 @@ public final class FileCredentialStore implements CredentialStore {
     try {
       Files.deleteIfExists(file);
       Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".tmp"));
-      // Drop the key too: leaving it behind serves nothing once there is no
-      // ciphertext, and the next login generates a fresh one.
+      // Drop the key too: useless without ciphertext, and the next login makes a fresh one.
       Preferences prefs = prefs();
       prefs.remove(PREF_KEY);
       prefs.remove(LEGACY_PREF_KEY);
@@ -134,9 +115,6 @@ public final class FileCredentialStore implements CredentialStore {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Crypto
-  // ---------------------------------------------------------------------------
 
   private static volatile SecretKey cachedKey = null;
   private static final SecureRandom secureRandom = new SecureRandom();
@@ -172,9 +150,8 @@ public final class FileCredentialStore implements CredentialStore {
       keyGen.init(256);
       SecretKey generated = keyGen.generateKey();
       prefs.put(PREF_KEY, BASE64_ENCODER.encodeToString(generated.getEncoded()));
-      // put() is only in memory until the prefs timer (30 s) or a shutdown hook flushes it, and
-      // the Android host kills the process outright. A session closed soon after approving
-      // then kept steam.creds but lost the key that decrypts it.
+      // put() stays in memory until the 30 s prefs timer flushes and Android kills the process outright:
+      // an early close kept steam.creds but lost its key.
       try {
         prefs.flush();
       } catch (java.util.prefs.BackingStoreException e) {
@@ -185,7 +162,7 @@ public final class FileCredentialStore implements CredentialStore {
     }
   }
 
-  /** @return the plaintext if {@code blob} authenticates under an older format, else null. */
+  /** Plaintext if {@code blob} authenticates under an older format, else null. */
   private static String readLegacy (String blob) {
     String encoded = prefs().get(LEGACY_PREF_KEY, null);
     if (encoded != null) {
@@ -193,8 +170,7 @@ public final class FileCredentialStore implements CredentialStore {
       String plain = decryptWith(new SecretKeySpec(decoded, "AES"), blob);
       if (plain != null) return plain;
     }
-    // Installs older than the encrypted format stored the Properties text
-    // verbatim. Accept only something shaped like that, never arbitrary bytes.
+    // Pre-encryption installs stored Properties text verbatim; accept only that shape.
     return blob.contains("refreshToken=") ? blob : null;
   }
 
@@ -207,7 +183,7 @@ public final class FileCredentialStore implements CredentialStore {
       return new String(cipher.doFinal(message, IV_BYTES, message.length - IV_BYTES),
         StandardCharsets.UTF_8);
     } catch (Exception e) {
-      // Wrong key, tampered ciphertext, or not base64 at all — all "not ours".
+      // Wrong key, tampered, or not base64: not ours.
       return null;
     }
   }
@@ -226,9 +202,6 @@ public final class FileCredentialStore implements CredentialStore {
     return BASE64_ENCODER.encodeToString(buffer.array());
   }
 
-  // ---------------------------------------------------------------------------
-  // Filesystem
-  // ---------------------------------------------------------------------------
 
   private static void createDirectory (Path dir) throws IOException {
     try {
@@ -239,7 +212,7 @@ public final class FileCredentialStore implements CredentialStore {
     }
   }
 
-  /** Creates {@code p} empty and owner-only, so it never exists world-readable. */
+  /** Empty and owner-only from creation, never world-readable. */
   private static void createOwnerOnly (Path p) throws IOException {
     try {
       Files.createFile(p, PosixFilePermissions.asFileAttribute(FILE_PERMS));

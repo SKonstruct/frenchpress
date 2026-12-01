@@ -6,18 +6,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import co.frenchpress.SteamSession;
 
-/**
- * frenchpress shim replacement for com.threerings.froth.SteamUser.
- *
- * getAuthSessionTicket is the only method here that produces real
- * cryptographic output; everything else either delegates to the
- * SteamSession's lightweight state or returns voice-unavailable defaults.
- */
+/** Shim for froth's SteamUser; getAuthSessionTicket is the only method with real cryptographic output. */
 public class SteamUser
 {
-  // Inner types preserved verbatim from froth-foamy's public API surface so
-  // that classes compiled against froth-foamy (i.e. SK's projectx-pcode.jar)
-  // resolve them at runtime.
+  // Verbatim from froth so classes compiled against it (projectx-pcode.jar) resolve them.
 
   public enum VoiceResult {
     OK, NOT_INITIALIZED, NOT_RECORDING, NO_DATA, BUFFER_TOO_SMALL,
@@ -70,7 +62,6 @@ public class SteamUser
     if (s != null) s.cancelAuthTicket(ticketId);
   }
 
-  // Voice: report unavailable. SK handles this gracefully.
 
   public static void startVoiceRecording () {}
   public static void stopVoiceRecording () {}
@@ -92,7 +83,6 @@ public class SteamUser
 
   public static int getVoiceOptimalSampleRate () { return 16000; }
 
-  /** Package-private hook for SteamAPI.runCallbacks() to fire the post-init connected event. */
   static void fireServersConnected () {
     for (SteamServerCallback cb : _serverCallbacks) cb.steamServersConnected();
   }

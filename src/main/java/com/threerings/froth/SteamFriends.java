@@ -4,13 +4,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import co.frenchpress.SteamSession;
 
-/**
- * Shim re-implementation of froth-foamy's {@code SteamFriends}. The public
- * surface (including inner enums and callback interfaces) matches verbatim
- * so SK code that references types here resolves identically. Most methods
- * are safe-default no-ops; only {@link #getPersonaName()} returns a dummy
- * value, since SK seems to check it, but uses the character name instead.
- */
+/** Shim matching froth's public surface verbatim; mostly no-ops, getPersonaName() returns a dummy SK checks. */
 public class SteamFriends
 {
   public enum PersonaState {
@@ -66,11 +60,7 @@ public class SteamFriends
 
   public static long getFriendByIndex (int index, int flags) { return 0L; }
 
-  /**
-   * The friends list asks this for every row. Added to SK's froth after the shim was written; a
-   * missing method there is a NoSuchMethodError that kills the game's render thread. The shim
-   * reports no Steam friends (see {@link #getFriendCount}), so nobody is one.
-   */
+  /** A missing method here is a NoSuchMethodError that kills the game's render thread. */
   public static boolean hasFriend (long steamId, int flags) { return false; }
 
   public static PersonaState getFriendPersonaState (long steamId) {

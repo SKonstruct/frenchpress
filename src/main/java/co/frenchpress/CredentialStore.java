@@ -4,52 +4,28 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Pluggable persistence for the Steam refresh token so relaunches skip the QR
- * sign-in.
- *
- * <p>The blob handed to {@link #save} / returned by {@link #load} is opaque to
- * callers; treat it as a single secret string. It is roughly as sensitive as a
- * password at rest, so implementations are expected to protect it.
- *
- * <p>frenchpress ships {@link FileCredentialStore} (a private-dir,
- * perms-locked file) as the default. A host application can inject a
- * stronger, OS-backed implementation without leaking platform types
- * into this JDK module, by either:
- * <ul>
- *   <li>setting system property {@code frenchpress.credentialStore} to an
- *       implementing class name with a public no-arg constructor, or</li>
- *   <li>registering one via {@link java.util.ServiceLoader}.</li>
- * </ul>
+ * Persistence for the Steam refresh token. The blob is an opaque secret, as sensitive as a password at rest.
+ * {@link FileCredentialStore} is the default; a host can supply an OS-backed one via the
+ * {@code frenchpress.credentialStore} property or {@link java.util.ServiceLoader}.
  */
 public interface CredentialStore {
 
-  /** @return the previously saved blob, or {@code null} if none/unreadable. */
+  /** Null if none or unreadable. */
   String load ();
 
-  /** Persist {@code data}, replacing any prior value. */
   void save (String data);
 
-  /** Remove any stored blob (e.g. after the token is rejected as expired). */
   void clear ();
 
   /**
-   * Resolves the active store: explicit system property first, then
-   * {@link java.util.ServiceLoader}, then the default file-backed store.
-   *
-   * <p>Resolved <b>once</b> per JVM and cached. frenchpress runs inside Spiral
-   * Knights' own JVM, alongside game code and mods, and this method decides who
-   * receives the Steam refresh token — so it deliberately does not re-read its
-   * inputs on every call. The property is snapshotted when this class loads and
-   * the {@link java.util.ServiceLoader} lookup is pinned to frenchpress's own
-   * classloader, so a {@code META-INF/services} entry dropped into a game jar
-   * cannot claim it. A host that wants certainty should not rely on the
-   * property at all: see {@link CredentialPrompt#register}.
+   * Order: system property, ServiceLoader, file store. Resolved once and not re-read: this decides who receives the
+   * refresh token inside a JVM shared with game code and mods. The property is snapshotted at class load and the
+   * ServiceLoader is pinned to our loader, so a META-INF/services entry in a game jar cannot claim it.
    */
   static CredentialStore resolve () {
     return Holder.resolve();
   }
 
-  /** Holds the one resolved store (avoids a public mutable field). */
   final class Holder {
 
     /** Snapshotted at class-load so a later {@code setProperty} cannot redirect us. */
@@ -80,9 +56,7 @@ public interface CredentialStore {
         }
       }
       try {
-        // Our own loader, not the thread-context one: the TCCL here is Spiral
-        // Knights' classloader, so the no-arg form would let any jar on the
-        // game's classpath register itself as the credential store.
+        // Own loader: the thread-context one is the game's, so any jar on its classpath could claim the store.
         var it = java.util.ServiceLoader
           .load(CredentialStore.class, CredentialStore.class.getClassLoader())
           .iterator();

@@ -3,16 +3,7 @@ package com.threerings.froth;
 import co.frenchpress.SteamSession;
 import java.util.logging.Logger;
 
-/**
- * frenchpress shim replacement for com.threerings.froth.SteamAPI.
- *
- * Lifecycle methods report success once a SteamSession has been installed
- * by the launcher (via JavaSteam login). All native FFM machinery from
- * froth-foamy is bypassed; libsteam_api.so is never loaded.
- *
- * Must be on the classpath BEFORE projectx-pcode.jar so that this class
- * resolves instead of the one bundled inside the SK jar.
- */
+/** Shim for froth's SteamAPI: no libsteam_api.so; must precede projectx-pcode.jar on the classpath. */
 public class SteamAPI
 {
   private static final Logger log = Logger.getLogger(SteamAPI.class.getName());
@@ -23,9 +14,7 @@ public class SteamAPI
     _initialized = SteamSession.get() != null;
     log.info("[frenchpress] SteamAPI.init() -> " + _initialized);
     if (_initialized) {
-      // SK registers SteamServerCallback listeners during its boot and waits
-      // for steamServersConnected() to proceed past its "connecting to Steam"
-      // gate. Fire it on the next runCallbacks() tick.
+      // SK's boot waits on steamServersConnected() at its "connecting to Steam" gate.
       _fireConnectedOnNextTick = true;
     }
     return _initialized;

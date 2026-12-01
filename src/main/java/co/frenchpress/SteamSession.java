@@ -38,75 +38,40 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * JavaSteam-backed Steam session, owned by the shim and lazily logged in
- * the first time {@link com.threerings.froth.SteamAPI#init()} runs.
- *
- * Sign-in priority:
- *  1. Stored refresh token (CredentialStore) — silent, no UI shown.
- *  2. A QR code shown through {@link CredentialPrompt}, approved in the Steam
- *     mobile app: scan it, or open the challenge link on a device that has the
- *     app. Cancelling skips Steam and the game proceeds with a web account.
- *
- * No Steam password ever reaches this library.
- *
- * Android hosts should call {@link CredentialPrompt#register} early with
- * a native implementation.  Desktop environments get
- * {@link SwingCredentialPrompt} automatically.
+ * JavaSteam-backed session, logged in lazily by {@link com.threerings.froth.SteamAPI#init()}. A stored refresh
+ * token signs in silently, else a QR code via {@link CredentialPrompt}; cancelling continues with a web account.
+ * Android hosts call {@link CredentialPrompt#register} early; desktop gets {@link SwingCredentialPrompt}.
  */
 public final class SteamSession {
 
   private static final Logger log = Logger.getLogger(SteamSession.class.getName());
 
-  /** Spiral Knights' Steam AppID. */
   public static final int SK_APPID = 99900;
 
-  /**
-   * How long a stored-token logon and the begin-session call may take. Steam drops the
-   * CM WebSocket on its own at ~64–69s of an unanswered device-confirmation poll
-   * (observed; likely a server heartbeat/idle timeout), which surfaces as a
-   * CancellationException out of the poll. Whether a QR poll is cut the same way is not
-   * known, which is why a QR sign-in restarts itself when its connection dies.
-   */
+  /** Steam drops the CM WebSocket at ~64-69s of an unanswered poll (observed); a QR sign-in restarts when it dies. */
   private static final long AUTH_WAIT_SECONDS = 60;
 
-  /**
-   * How long to wait for the user to approve a QR sign-in, across every restart of it.
-   * Finding a second device and scanning takes longer than a push approval did.
-   */
+  /** Across every restart; finding a second device and scanning is slow. */
   private static final long QR_WAIT_SECONDS = 300;
 
-  /**
-   * Extra time for everything before the approval wait: server list, TLS and the begin-session
-   * call. A slow connect must not eat the time the user needs to fetch their phone.
-   */
+  /** A slow connect must not eat the time the user needs to fetch their phone. */
   private static final long CONNECT_GRACE_SECONDS = 45;
 
-  /** How often a pending sign-in looks at the cancel flag and the deadline. */
   private static final long QR_POLL_SLICE_MS = 500;
 
-  /** Cap on QR attempts; each lasts about a minute before Steam closes the connection. */
+  /** Each attempt lasts about a minute before Steam closes the connection. */
   private static final int QR_MAX_ATTEMPTS = 5;
 
-  /** Pause before restarting, so a persistent failure does not hammer Steam. */
   private static final long QR_RESTART_DELAY_MS = 2000;
 
   /**
-   * @return the active session, logging in on first call. Returns null if login
-   *         fails or the user chose a web account.
-   *
-   * <p>Only the caller that wins {@code LOGIN_ATTEMPTED} performs the login;
-   * everyone else waits on {@code LOGIN_DONE}. Deliberately not
-   * {@code synchronized}: the login blocks for up to {@link #QR_WAIT_SECONDS},
-   * and the game calls this from {@code SteamUser.isLoggedOn()} /
-   * {@code getSteamID()}, so holding the class monitor across the wait froze
-   * the whole client for as long whenever Steam was slow or unreachable.
+   * Null if login fails or the user chose a web account. Not {@code synchronized}: the login can block for
+   * {@link #QR_WAIT_SECONDS} and the game calls this from isLoggedOn(), so a class monitor would freeze the client.
    */
   public static SteamSession get () {
     if (LOGIN_DONE.getCount() == 0) return INSTANCE;
 
-    // Re-entrant for the thread doing the login: the old `synchronized get()` let a
-    // nested call straight through (monitors are re-entrant), and a prompt or a
-    // callback calling back into froth on that thread must not wait on itself.
+    // A prompt or callback re-entering froth on the login thread must not wait on itself.
     if (Thread.currentThread() == LOGIN_THREAD) return INSTANCE;
 
     boolean mine;
@@ -126,7 +91,6 @@ public final class SteamSession {
     }
 
     try {
-      // Bounded by the login's own timeout; the slack covers teardown.
       long waitStart = System.currentTimeMillis();
       log.info("[frenchpress] waiting for the in-flight Steam login");
       if (!LOGIN_DONE.await(QR_WAIT_SECONDS + CONNECT_GRACE_SECONDS + 30, TimeUnit.SECONDS)) {
@@ -141,13 +105,10 @@ public final class SteamSession {
     return INSTANCE;
   }
 
-  /**
-   * Set by the host's bootstrap when it already ran the QR sign-in before the game started and the
-   * user cancelled or it failed, so the game does not ask a second time. Read once, at class load.
-   */
+  /** Set by the bootstrap when its pre-game sign-in was cancelled or failed, so the game does not ask again. */
   private static final boolean SIGN_IN_DECLINED = Boolean.getBoolean("frenchpress.signInDeclined");
 
-  /** The EResult of the last failed logon, or null if the attempt never got an answer from Steam. */
+  /** Null if Steam never answered. */
   private static volatile EResult lastLogonFailure;
 
   /** Only an answer from Steam that the token itself is no good justifies deleting it. */
@@ -158,13 +119,11 @@ public final class SteamSession {
   }
 
   private static SteamSession login () {
-    // JavaSteam's crypto spells some transformations the BC way, via CryptoHelper.SEC_PROV.
-    // Register our no-BC shim provider (SEC_PROV) before any Steam traffic so they resolve.
+    // JavaSteam names some transformations the BC way (CryptoHelper.SEC_PROV); our no-BC shim must be registered first.
     FrenchpressJceProvider.ensureRegistered();
 
     CredentialStore store = CredentialStore.resolve();
 
-    // 1. Steady state: a previously stored refresh token skips the QR code.
     StoredCreds saved = StoredCreds.parse(store.load());
     if (saved != null) {
       log.info("[frenchpress] trying stored refresh token (account len="
@@ -179,8 +138,7 @@ public final class SteamSession {
       }
       if (s != null) return s;
       if (!isDefinitiveRejection(lastLogonFailure)) {
-        // Offline, a Steam outage or a slow connect says nothing about the token. Clearing it
-        // here deleted a good login (and its key) whenever the network blinked at launch.
+        // Offline or slow says nothing about the token; clearing it deleted good logins when the network blinked.
         log.warning("[frenchpress] stored token not used this time (" + lastLogonFailure
           + "); keeping it");
         emitLaunchStatus("Steam sign-in did not complete; continuing without Steam");
@@ -190,7 +148,6 @@ public final class SteamSession {
       store.clear();
     }
 
-    // 2. QR sign-in, approved in the Steam mobile app.
     if (SIGN_IN_DECLINED) {
       log.info("[frenchpress] sign-in was already declined or failed before launch; "
         + "continuing without Steam");
@@ -205,18 +162,10 @@ public final class SteamSession {
     return signInWithQr(store, prompt);
   }
 
-  /**
-   * Runs the sign-in until it succeeds, the user cancels or the budget runs out. It starts with the QR
-   * code; a session that loses its connection before the user approved is started again with a fresh
-   * code, which the prompt shows in place of the old one. If the user asks for a username and password
-   * instead, that runs until it works or they go back to the QR code.
-   */
   private static SteamSession signInWithQr (CredentialStore store, CredentialPrompt prompt) {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(QR_WAIT_SECONDS);
-    // One keep-alive bracket for the whole sign-in: on Android the host process is killed when the
-    // user tabs out to approve it, which aborts the poll and forces a fresh sign-in next launch.
-    // It must be ON before the user can be prompted, and OFF again on EVERY exit, but not between
-    // restarts, or a backgrounded launcher could be killed in that gap.
+    // Android kills the host when the user tabs out to approve, aborting the poll. Keep-alive must be on before
+    // the first prompt and off on every exit, but not between restarts (a backgrounded launcher could die there).
     setKeepAlive(true);
     try {
       int qrAttempts = 0;
@@ -225,7 +174,7 @@ public final class SteamSession {
           PasswordResult r = signInWithPassword(store, prompt);
           if (r.session != null) return r.session;
           if (!r.backToQr) break;
-          // The QR code gets its whole budget back: the time spent typing is not the code's.
+          // Typing time is not the code's: it gets its whole budget back.
           deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(QR_WAIT_SECONDS);
           qrAttempts = 0;
           continue;
@@ -253,7 +202,6 @@ public final class SteamSession {
     return null;
   }
 
-  /** How {@link #signInWithPassword} ended: a session, or whether the user went back to the QR code. */
   private static final class PasswordResult {
     final SteamSession session;
     final boolean backToQr;
@@ -264,11 +212,7 @@ public final class SteamSession {
     }
   }
 
-  /**
-   * Asks for a username and password, then signs in with them, and asks again after a failure the user
-   * can fix. Nothing connects until they submit, so typing is not racing Steam's idle timeout, and the
-   * password is dropped as soon as the attempt is over: only the refresh token is stored.
-   */
+  /** Nothing connects until submit (typing must not race Steam's idle timeout); only the refresh token is stored. */
   private static PasswordResult signInWithPassword (CredentialStore store, CredentialPrompt prompt)
       throws InterruptedException {
     String failure = null;
@@ -298,7 +242,6 @@ public final class SteamSession {
     }
   }
 
-  /** Waits for the form to be submitted; null once the user cancels or goes back to the QR code. */
   private static String[] awaitCredentials (CredentialPrompt prompt) throws InterruptedException {
     while (!prompt.isSignInCancelled() && prompt.isPasswordSignInRequested()) {
       String[] c = prompt.takeCredentials();
@@ -311,7 +254,6 @@ public final class SteamSession {
     return null;
   }
 
-  /** The outcome of one {@link #attempt}. */
   private static final class Attempt {
     final SteamSession session; // non-null on success
     final boolean restart;      // a QR sign-in lost its connection before the user approved
@@ -326,7 +268,6 @@ public final class SteamSession {
     }
   }
 
-  /** The user cancelled a pending sign-in, or its time ran out. */
   static final class SignInAborted extends Exception {
     final boolean cancelled;
 
@@ -336,10 +277,6 @@ public final class SteamSession {
     }
   }
 
-  /**
-   * Waits for {@code future} in short slices so a cancel or the deadline is noticed within
-   * {@link #QR_POLL_SLICE_MS}, cancelling the future when either happens.
-   */
   static <T> T awaitCancellable (CompletableFuture<T> future, BooleanSupplier cancelled,
       long deadlineNanos) throws Exception {
     while (true) {
@@ -355,18 +292,11 @@ public final class SteamSession {
       try {
         return future.get(Math.min(QR_POLL_SLICE_MS, remainingMs), TimeUnit.MILLISECONDS);
       } catch (TimeoutException slice) {
-        // not done yet; look at the flag and the clock again
       }
     }
   }
 
-  /**
-   * One connect+logon lifecycle. {@code saved} non-null takes the token path; otherwise a QR
-   * sign-in is shown through {@code prompt} until {@code deadlineNanos}, or, with {@code creds}
-   * ({@code {username, password}}), a username/password sign-in whose Steam Guard code is asked for
-   * through {@code prompt}. On a successful sign-in the resulting refresh token is persisted to
-   * {@code store} so subsequent launches take the token path.
-   */
+  /** One connect+logon: token path if {@code saved}, else QR, or {@code creds} ({username, password}) with Guard via the prompt. */
   private static Attempt attempt (CredentialStore store, StoredCreds saved,
       CredentialPrompt prompt, long deadlineNanos, String[] creds) {
     SteamClient client = new SteamClient();
@@ -386,8 +316,7 @@ public final class SteamSession {
     final boolean[] password = { false };
     final String[] failure = { null };
     final StoredCreds[] toPersist = { null };
-    // What ends a pending sign-in early: a cancel, or the user switching between the QR code and
-    // the form. Only read once a prompt exists, i.e. never on the token path.
+    // Only read once a prompt exists, never on the token path.
     final BooleanSupplier abort = creds != null
       ? () -> prompt.isSignInCancelled() || !prompt.isPasswordSignInRequested()
       : () -> prompt.isSignInCancelled() || prompt.isPasswordSignInRequested();
@@ -413,15 +342,14 @@ public final class SteamSession {
           details.username = creds[0];
           details.password = creds[1];
           details.authenticator = new PromptAuthenticator(prompt, abort);
-          // Bounded, like the QR call: this runs on the callback pump thread.
+          // Bounded: runs on the callback pump thread.
           CredentialsAuthSession credSession = client.getAuthentication()
             .beginAuthSessionViaCredentials(details).get(AUTH_WAIT_SECONDS, TimeUnit.SECONDS);
           emitLaunchStatus("Signing in to Steam…");
           poll = awaitCancellable(credSession.pollingWaitForResult(), abort, deadlineNanos);
         } else {
           log.info("[frenchpress] ConnectedCallback fired; starting QR sign-in");
-          // Bounded: these run on the callback pump thread, and an unbounded get() pins that
-          // thread (and its socket) forever if Steam never answers.
+          // Bounded: an unbounded get() pins the callback pump thread forever if Steam never answers.
           QrAuthSession qr = client.getAuthentication().beginAuthSessionViaQR(details)
             .get(AUTH_WAIT_SECONDS, TimeUnit.SECONDS);
           showChallenge(prompt, qr.getChallengeUrl());
@@ -438,25 +366,23 @@ public final class SteamSession {
         steamUser.logOn(logon);
       } catch (SignInAborted e) {
         log.info("[frenchpress] " + (creds != null ? "password" : "QR") + " sign-in " + e.getMessage());
-        // The QR code was left for the form, which is a switch rather than a failure.
+        // A switch to the form, not a failure.
         password[0] = creds == null && !prompt.isSignInCancelled() && prompt.isPasswordSignInRequested();
         done.countDown();
       } catch (CancellationException e) {
-        // Steam closes the connection after about a minute of an unanswered poll; not a
-        // failure, just a code that needs replacing.
+        // Steam closes an unanswered poll after about a minute: replace the code.
         log.info("[frenchpress] Steam closed the sign-in connection");
         restart[0] = saved == null;
         done.countDown();
       } catch (Throwable e) {
         EResult refused = creds != null ? authResult(e) : null;
         if (refused != null) {
-          // Steam answered, so this is the user's to fix, not a connection to retry.
+          // Steam answered: the user's to fix.
           log.info("[frenchpress] username/password sign-in refused: " + refused);
           failure[0] = refused == EResult.InvalidPassword ? "password" : refused.name();
         } else {
           log.log(Level.SEVERE, "[frenchpress] auth flow failed:", e);
-          // A dead connection or an expired challenge is worth another code; the token path has
-          // nothing to retry here.
+          // Another code helps after a dead connection or expired challenge; the token path has nothing to retry.
           restart[0] = saved == null;
         }
         done.countDown();
@@ -496,8 +422,7 @@ public final class SteamSession {
     });
     session.pumpExecutor = pumpExecutor;
     pumpExecutor.submit(() -> {
-      // The Future is discarded, so an escaping exception would vanish and leave
-      // the caller waiting out the full timeout. Log it and release the latch.
+      // The Future is discarded: an escaping exception would leave the caller waiting out the timeout.
       try {
         while (session.running) {
           manager.runWaitCallbacks(1000L);
@@ -509,8 +434,7 @@ public final class SteamSession {
     });
 
     log.info("[frenchpress] connecting to Steam...");
-    // The overlay otherwise keeps getdown's last text for the whole login, which on a
-    // token resume is the only thing the user ever sees.
+    // The overlay would keep getdown's last text for the whole login.
     emitLaunchStatus("Connecting to Steam…");
     try {
       client.connect();
@@ -534,7 +458,7 @@ public final class SteamSession {
     return new Attempt(session, false, false, null);
   }
 
-  /** Hands the challenge to the prompt. Runs on JavaSteam's threads, so it must not throw. */
+  /** Runs on JavaSteam's threads: must not throw. */
   private static void showChallenge (CredentialPrompt prompt, String url) {
     try {
       prompt.showSignIn(url, QrCode.encode(url));
@@ -543,7 +467,6 @@ public final class SteamSession {
     }
   }
 
-  /** The result Steam gave for a refused sign-in, found anywhere in the cause chain, else null. */
   static EResult authResult (Throwable t) {
     for (Throwable c = t; c != null; c = c.getCause()) {
       if (c instanceof AuthenticationException) return ((AuthenticationException) c).getResult();
@@ -551,11 +474,7 @@ public final class SteamSession {
     return null;
   }
 
-  /**
-   * Answers Steam Guard by asking the prompt. A code is always asked for, never a confirmation in the
-   * Steam app: the user is on a phone whose Steam app they would have to switch to, and the code is in
-   * the same place. Each request waits on a thread of its own, since JavaSteam asks from its poll.
-   */
+  /** Always a code, never an in-app confirmation (the user would have to switch apps); waits on its own thread, as JavaSteam asks from its poll. */
   private static final class PromptAuthenticator implements IAuthenticator {
     private final CredentialPrompt prompt;
     private final BooleanSupplier abort;
@@ -605,13 +524,7 @@ public final class SteamSession {
     }
   }
 
-  /**
-   * Toggles the Android sign-in keep-alive via SkBootstrap.nativeSteamKeepAlive,
-   * reached by reflection because frenchpress runs in SK's classloader and must
-   * target the system-loader SkBootstrap whose natives sklauncher.c registered —
-   * the same hop {@link #emitLaunchStatus} uses. No-op (logged)
-   * off Android or before native registration, so desktop logins are unaffected.
-   */
+  /** Reflects onto the system-loader SkBootstrap (the one with registered natives), like {@link #emitLaunchStatus}; no-op off Android. */
   private static void setKeepAlive (boolean active) {
     try {
       Class<?> sysBoot = Class.forName(
@@ -648,9 +561,6 @@ public final class SteamSession {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // StoredCreds
-  // -------------------------------------------------------------------------
 
   static final class StoredCreds {
     final String account;
@@ -684,9 +594,6 @@ public final class SteamSession {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Session methods
-  // -------------------------------------------------------------------------
 
   private SteamSession (SteamClient client, CallbackManager manager,
       SteamUser steamUser, SteamAuthTicket authTicket) {
@@ -702,12 +609,7 @@ public final class SteamSession {
     return "Player";
   }
 
-  /**
-   * Writes a fresh auth ticket into the game-supplied buffer.
-   *
-   * @return the ticket handle, or 0 on failure — in which case {@code out} is
-   *         left untouched.
-   */
+  /** Returns the ticket handle, or 0 on failure with {@code out} untouched. */
   public int getAuthSessionTicket (ByteBuffer out) {
     if (out == null) {
       log.severe("[frenchpress] getAuthSessionTicket called with a null buffer");
@@ -722,9 +624,7 @@ public final class SteamSession {
         info.close();
         return 0;
       }
-      // Capacity, not remaining(): the write below starts with clear(), so the
-      // space available is the whole buffer regardless of where the caller left
-      // its position. Checking remaining() first would reject a buffer that fits.
+      // Capacity: the write starts with clear(), so remaining() would reject a buffer that fits.
       if (bytes.length > out.capacity()) {
         log.severe("[frenchpress] auth ticket is " + bytes.length
           + " bytes but the buffer holds " + out.capacity());
@@ -737,14 +637,13 @@ public final class SteamSession {
       dst.clear();
       dst.put(bytes);
       dst.flip();
-      // Logged on success too: without this, silence here is ambiguous between
-      // "issued fine" and "never called", which cost a debugging round.
+      // Logged on success too: silence would be ambiguous with "never called".
       log.info("[frenchpress] auth ticket issued [handle=" + handle
         + ", bytes=" + bytes.length + ", capacity=" + out.capacity() + "]");
       return handle;
     } catch (Exception e) {
       log.log(Level.SEVERE, "[frenchpress] getAuthSessionTicket failed", e);
-      // Close it, or the ticket stays live Steam-side with nothing tracking it.
+      // Else the ticket stays live Steam-side, untracked.
       if (info != null) {
         try { info.close(); } catch (Exception ignored) {}
       }
@@ -760,8 +659,7 @@ public final class SteamSession {
 
   public void disconnect () {
     running = false;
-    // Cancel anything the game never handed back, so the tickets do not stay
-    // live Steam-side after we are gone.
+    // Tickets the game never handed back would stay live Steam-side.
     synchronized (tickets) {
       for (TicketInfo info : tickets.values()) {
         try { info.close(); } catch (Exception e) {
@@ -780,9 +678,6 @@ public final class SteamSession {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Fields
-  // -------------------------------------------------------------------------
 
   private final SteamClient client;
   private final CallbackManager manager;
@@ -798,6 +693,5 @@ public final class SteamSession {
   private static volatile SteamSession INSTANCE;
   private static volatile boolean LOGIN_ATTEMPTED;
   private static final CountDownLatch LOGIN_DONE = new CountDownLatch(1);
-  /** The thread performing login(), so nested calls from it do not wait on themselves. */
   private static volatile Thread LOGIN_THREAD;
 }

@@ -2,11 +2,7 @@ package com.threerings.froth;
 
 import java.util.logging.Logger;
 
-/**
- * Shim — SK references these enums and data classes as types but never
- * invokes any method here, so the bodies all throw rather than pretend to
- * succeed.
- */
+/** Shim: SK uses only the types; methods throw rather than pretend to succeed. */
 public class SteamInput
 {
   private static final Logger log = Logger.getLogger(SteamInput.class.getName());

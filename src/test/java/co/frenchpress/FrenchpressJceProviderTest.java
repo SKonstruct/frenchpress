@@ -52,11 +52,7 @@ public class FrenchpressJceProviderTest {
         assertNotNull(cipher, "Cipher should be successfully instantiated from the provider");
     }
 
-    /**
-     * The point of the shim: JavaSteam encrypts the Steam password with the
-     * BouncyCastle spelling of PKCS#1 v1.5, and it has to come out the other side
-     * decryptable by a plain JDK RSA cipher. "The class loads" does not prove that.
-     */
+    /** The BC-spelled PKCS#1 v1.5 output must decrypt with a plain JDK RSA cipher; loading the class proves nothing. */
     @Test
     public void testShimActuallyEncryptsWithPkcs1() throws Exception {
         FrenchpressJceProvider.ensureRegistered();
@@ -79,8 +75,7 @@ public class FrenchpressJceProviderTest {
     public void testProviderDoesNotClaimRsaForOtherCallers() throws Exception {
         FrenchpressJceProvider.ensureRegistered();
 
-        // Only the exact three-part name is registered, so unrelated code asking for
-        // RSA in this JVM must still land on the platform provider.
+        // Unrelated RSA requests must still land on the platform provider.
         assertNotEquals(FrenchpressJceProvider.NAME,
                 Cipher.getInstance("RSA/ECB/PKCS1Padding").getProvider().getName());
         assertNotEquals(FrenchpressJceProvider.NAME,
