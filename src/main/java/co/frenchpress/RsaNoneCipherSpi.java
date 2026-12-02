@@ -92,12 +92,14 @@ public final class RsaNoneCipherSpi extends CipherSpi {
 
     @Override protected byte[] engineDoFinal(byte[] input, int inputOffset, int inputLen)
             throws IllegalBlockSizeException, BadPaddingException {
-        return delegate.doFinal(input, inputOffset, inputLen);
+        // Cipher.doFinal() reaches here with a null input, which the delegate rejects.
+        return input == null ? delegate.doFinal() : delegate.doFinal(input, inputOffset, inputLen);
     }
 
     @Override protected int engineDoFinal(byte[] input, int inputOffset, int inputLen,
             byte[] output, int outputOffset)
             throws ShortBufferException, IllegalBlockSizeException, BadPaddingException {
-        return delegate.doFinal(input, inputOffset, inputLen, output, outputOffset);
+        return input == null ? delegate.doFinal(output, outputOffset)
+                             : delegate.doFinal(input, inputOffset, inputLen, output, outputOffset);
     }
 }

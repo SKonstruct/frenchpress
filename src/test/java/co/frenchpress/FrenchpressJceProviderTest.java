@@ -71,6 +71,26 @@ public class FrenchpressJceProviderTest {
         assertArrayEquals(plain, jdk.doFinal(encrypted));
     }
 
+    /** update() then the no-argument doFinal() reaches the SPI with a null input. */
+    @Test
+    public void testStreamingUpdateThenDoFinal() throws Exception {
+        FrenchpressJceProvider.ensureRegistered();
+
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        KeyPair pair = gen.generateKeyPair();
+        byte[] plain = "hunter2".getBytes(StandardCharsets.UTF_8);
+
+        Cipher shim = Cipher.getInstance("RSA/None/PKCS1Padding", FrenchpressJceProvider.NAME);
+        shim.init(Cipher.ENCRYPT_MODE, pair.getPublic());
+        shim.update(plain);
+        byte[] encrypted = shim.doFinal();
+
+        Cipher jdk = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        jdk.init(Cipher.DECRYPT_MODE, pair.getPrivate());
+        assertArrayEquals(plain, jdk.doFinal(encrypted));
+    }
+
     @Test
     public void testProviderDoesNotClaimRsaForOtherCallers() throws Exception {
         FrenchpressJceProvider.ensureRegistered();

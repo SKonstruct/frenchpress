@@ -74,9 +74,11 @@ public final class FileCredentialStore implements CredentialStore {
         clear();
         return null;
       }
-      save(migrated);
-      prefs().remove(LEGACY_PREF_KEY);
-      log.info("[frenchpress] migrated stored credentials to the current key");
+      // The old key stays until the re-save worked, or a failed write would strand the old ciphertext without its key.
+      if (write(migrated)) {
+        prefs().remove(LEGACY_PREF_KEY);
+        log.info("[frenchpress] migrated stored credentials to the current key");
+      }
       return migrated;
     } catch (Throwable t) {
       log.log(Level.WARNING, "[frenchpress] credential load failed", t);
@@ -85,6 +87,10 @@ public final class FileCredentialStore implements CredentialStore {
   }
 
   @Override public void save (String data) {
+    write(data);
+  }
+
+  private boolean write (String data) {
     Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
     try {
       Path dir = file.getParent();
@@ -95,9 +101,11 @@ public final class FileCredentialStore implements CredentialStore {
       createOwnerOnly(tmp);
       Files.writeString(tmp, encrypt(data));
       move(tmp, file);
+      return true;
     } catch (Throwable t) {
       log.log(Level.WARNING, "[frenchpress] credential save failed", t);
       try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+      return false;
     }
   }
 

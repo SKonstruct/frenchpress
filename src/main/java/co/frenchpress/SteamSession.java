@@ -317,9 +317,11 @@ public final class SteamSession {
     final String[] failure = { null };
     final StoredCreds[] toPersist = { null };
     // Only read once a prompt exists, never on the token path.
+    // Set when this attempt returns, so a Guard-code poller it started cannot outlive it and take the next attempt's code.
+    final java.util.concurrent.atomic.AtomicBoolean ended = new java.util.concurrent.atomic.AtomicBoolean();
     final BooleanSupplier abort = creds != null
-      ? () -> prompt.isSignInCancelled() || !prompt.isPasswordSignInRequested()
-      : () -> prompt.isSignInCancelled() || prompt.isPasswordSignInRequested();
+      ? () -> ended.get() || prompt.isSignInCancelled() || !prompt.isPasswordSignInRequested()
+      : () -> ended.get() || prompt.isSignInCancelled() || prompt.isPasswordSignInRequested();
 
     manager.subscribe(ConnectedCallback.class, cb -> {
       try {
@@ -447,7 +449,11 @@ public final class SteamSession {
       }
     } catch (InterruptedException ie) {
       Thread.currentThread().interrupt();
+    } catch (Exception e) {
+      // connect() can throw unchecked (CM list, network): fall through to disconnect() so the pump thread does not leak.
+      log.log(Level.WARNING, "[frenchpress] connect failed", e);
     }
+    ended.set(true);
 
     if (!ok[0]) {
       log.warning("[frenchpress] attempt() returning null (auth not OK)");
