@@ -6,16 +6,18 @@ import com.google.zxing.WriterException;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
-
 import java.util.EnumMap;
 import java.util.Map;
 
-/** Turns a sign-in challenge URL into the module grid {@link CredentialPrompt#showSignIn} hands to hosts. */
+/**
+ * Turns a sign-in challenge URL into the module grid {@link CredentialPrompt#showSignIn} hands to
+ * hosts.
+ */
 final class QrCode {
 
-  private QrCode () {}
+  private QrCode() {}
 
-  static String encode (String text) {
+  static String encode(String text) {
     Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
     hints.put(EncodeHintType.MARGIN, 0);
     hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);

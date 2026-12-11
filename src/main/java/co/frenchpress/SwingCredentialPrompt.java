@@ -1,12 +1,14 @@
 package co.frenchpress;
 
-import javax.swing.*;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import javax.swing.*;
 
-/** Desktop fallback prompt; {@link #createIfSupported} returns null without AWT/Swing or a display. */
+/**
+ * Desktop fallback prompt; {@link #createIfSupported} returns null without AWT/Swing or a display.
+ */
 public final class SwingCredentialPrompt implements CredentialPrompt {
 
   private static final int MODULE_PX = 6;
@@ -19,7 +21,7 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
   private JLabel qrLabel;
   private JTextField urlField;
 
-  static SwingCredentialPrompt createIfSupported () {
+  static SwingCredentialPrompt createIfSupported() {
     try {
       if (GraphicsEnvironment.isHeadless()) return null;
       Class.forName("javax.swing.JDialog"); // absent on Android
@@ -29,8 +31,8 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     }
   }
 
-
-  @Override public void showSignIn (String challengeUrl, String qrModules) {
+  @Override
+  public void showSignIn(String challengeUrl, String qrModules) {
     SwingUtilities.invokeLater(() -> {
       if (dialog == null) buildDialog();
       qrLabel.setIcon(new ImageIcon(render(qrModules)));
@@ -44,7 +46,8 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     });
   }
 
-  @Override public void hideSignIn () {
+  @Override
+  public void hideSignIn() {
     SwingUtilities.invokeLater(() -> {
       if (dialog != null) {
         dialog.dispose();
@@ -53,21 +56,26 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     });
   }
 
-  @Override public boolean isSignInCancelled () {
+  @Override
+  public boolean isSignInCancelled() {
     return cancelled;
   }
 
-
-  private void buildDialog () {
+  private void buildDialog() {
     dialog = new JDialog((Frame) null, "Steam Sign-in — Spiral Knights", false);
     dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
-    dialog.addWindowListener(new WindowAdapter() {
-      @Override public void windowClosing (WindowEvent e) { cancel(); }
-    });
+    dialog.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosing(WindowEvent e) {
+            cancel();
+          }
+        });
 
-    JLabel hint = new JLabel(
-      "<html>Scan this code with the <b>Steam mobile app</b> to sign in,"
-      + "<br>or open the link below on a device that has it.</html>");
+    JLabel hint =
+        new JLabel(
+            "<html>Scan this code with the <b>Steam mobile app</b> to sign in,"
+                + "<br>or open the link below on a device that has it.</html>");
     hint.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
 
     qrLabel = new JLabel();
@@ -94,7 +102,7 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     dialog.setContentPane(content);
   }
 
-  private void cancel () {
+  private void cancel() {
     cancelled = true;
     if (dialog != null) {
       dialog.dispose();
@@ -102,7 +110,7 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
     }
   }
 
-  static BufferedImage render (String qrModules) {
+  static BufferedImage render(String qrModules) {
     String[] rows = qrModules.split("\n");
     int size = (rows.length + 2 * QUIET_MODULES) * MODULE_PX;
     BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
@@ -114,8 +122,11 @@ public final class SwingCredentialPrompt implements CredentialPrompt {
       for (int y = 0; y < rows.length; y++) {
         for (int x = 0; x < rows[y].length(); x++) {
           if (rows[y].charAt(x) == '1') {
-            g.fillRect((x + QUIET_MODULES) * MODULE_PX, (y + QUIET_MODULES) * MODULE_PX,
-              MODULE_PX, MODULE_PX);
+            g.fillRect(
+                (x + QUIET_MODULES) * MODULE_PX,
+                (y + QUIET_MODULES) * MODULE_PX,
+                MODULE_PX,
+                MODULE_PX);
           }
         }
       }

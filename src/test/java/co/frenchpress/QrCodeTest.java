@@ -9,7 +9,7 @@ class QrCodeTest {
   private static final String URL = "https://s.team/q/1/1234567890123456789";
 
   @Test
-  void theGridIsSquareAndOnlyZerosAndOnes () {
+  void theGridIsSquareAndOnlyZerosAndOnes() {
     String[] rows = QrCode.encode(URL).split("\n");
     assertTrue(rows.length >= 21, "a QR code is at least 21 modules wide");
     for (String row : rows) {
@@ -19,7 +19,7 @@ class QrCodeTest {
   }
 
   @Test
-  void theGridHasNoQuietZoneAndCarriesTheFinderPatterns () {
+  void theGridHasNoQuietZoneAndCarriesTheFinderPatterns() {
     String[] rows = QrCode.encode(URL).split("\n");
     String seven = "1111111";
     assertTrue(rows[0].startsWith(seven), "top-left finder");
@@ -28,7 +28,7 @@ class QrCodeTest {
   }
 
   @Test
-  void theSameUrlGivesTheSameGrid () {
+  void theSameUrlGivesTheSameGrid() {
     assertEquals(QrCode.encode(URL), QrCode.encode(URL));
   }
 }

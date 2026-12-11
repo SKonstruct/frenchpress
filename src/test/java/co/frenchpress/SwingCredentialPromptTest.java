@@ -10,7 +10,7 @@ class SwingCredentialPromptTest {
   private static final int BLACK = 0x000000;
 
   @Test
-  void theCodeIsDrawnBlackOnWhiteWithAQuietZone () {
+  void theCodeIsDrawnBlackOnWhiteWithAQuietZone() {
     BufferedImage img = SwingCredentialPrompt.render("10\n01");
     assertEquals(60, img.getWidth());
     assertEquals(60, img.getHeight());
