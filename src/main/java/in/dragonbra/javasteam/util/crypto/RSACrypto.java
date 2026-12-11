@@ -28,60 +28,55 @@ import javax.crypto.NoSuchPaddingException;
  * <p>Reuses upstream {@link AsnKeyParser} for parsing Steam's ASN.1 RSA public key.
  */
 public class RSACrypto {
-  private static final Logger logger = LogManager.getLogger(RSACrypto.class);
-  private Cipher cipher;
+    private static final Logger logger = LogManager.getLogger(RSACrypto.class);
+    private Cipher cipher;
 
-  public RSACrypto(byte[] key) {
-    if (key == null) {
-      throw new IllegalArgumentException("key is null");
-    }
-    try {
-      AsnKeyParser keyParser =
-          new AsnKeyParser(
-              new AbstractList<Byte>() {
+    public RSACrypto(byte[] key) {
+        if (key == null) {
+            throw new IllegalArgumentException("key is null");
+        }
+        try {
+            AsnKeyParser keyParser = new AsnKeyParser(new AbstractList<Byte>() {
                 @Override
                 public Byte get(int index) {
-                  return key[index];
+                    return key[index];
                 }
 
                 @Override
                 public int size() {
-                  return key.length;
+                    return key.length;
                 }
-              });
-      BigInteger[] keys = keyParser.parseRSAPublicKey();
-      init(keys[0], keys[1]);
-    } catch (BerDecodeException e) {
-      logger.error(e);
+            });
+            BigInteger[] keys = keyParser.parseRSAPublicKey();
+            init(keys[0], keys[1]);
+        } catch (BerDecodeException e) {
+            logger.error(e);
+        }
     }
-  }
 
-  private void init(BigInteger mod, BigInteger exp) {
-    try {
-      RSAPublicKeySpec publicKeySpec = new RSAPublicKeySpec(mod, exp);
-      KeyFactory factory = KeyFactory.getInstance("RSA");
-      RSAPublicKey rsaKey = (RSAPublicKey) factory.generatePublic(publicKeySpec);
-      // JDK spelling: "ECB" mode (BC's "None"), default provider (was CryptoHelper.SEC_PROV).
-      this.cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA1AndMGF1Padding");
-      this.cipher.init(Cipher.ENCRYPT_MODE, rsaKey);
-    } catch (InvalidKeyException
-        | NoSuchAlgorithmException
-        | InvalidKeySpecException
-        | NoSuchPaddingException e) {
-      logger.debug(e);
+    private void init(BigInteger mod, BigInteger exp) {
+        try {
+            RSAPublicKeySpec publicKeySpec = new RSAPublicKeySpec(mod, exp);
+            KeyFactory factory = KeyFactory.getInstance("RSA");
+            RSAPublicKey rsaKey = (RSAPublicKey) factory.generatePublic(publicKeySpec);
+            // JDK spelling: "ECB" mode (BC's "None"), default provider (was CryptoHelper.SEC_PROV).
+            this.cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA1AndMGF1Padding");
+            this.cipher.init(Cipher.ENCRYPT_MODE, rsaKey);
+        } catch (InvalidKeyException | NoSuchAlgorithmException | InvalidKeySpecException | NoSuchPaddingException e) {
+            logger.debug(e);
+        }
     }
-  }
 
-  public byte[] encrypt(byte[] input) {
-    if (this.cipher == null) {
-      logger.debug("RSACrypto: cipher not initialized, returning null");
-      return null;
+    public byte[] encrypt(byte[] input) {
+        if (this.cipher == null) {
+            logger.debug("RSACrypto: cipher not initialized, returning null");
+            return null;
+        }
+        try {
+            return this.cipher.doFinal(input);
+        } catch (BadPaddingException | IllegalBlockSizeException e) {
+            logger.debug(e);
+            return null;
+        }
     }
-    try {
-      return this.cipher.doFinal(input);
-    } catch (BadPaddingException | IllegalBlockSizeException e) {
-      logger.debug(e);
-      return null;
-    }
-  }
 }

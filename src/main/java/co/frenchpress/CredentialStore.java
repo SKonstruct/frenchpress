@@ -10,68 +10,67 @@ import java.util.logging.Logger;
  */
 public interface CredentialStore {
 
-  /** Null if none or unreadable. */
-  String load();
+    /** Null if none or unreadable. */
+    String load();
 
-  void save(String data);
+    void save(String data);
 
-  void clear();
+    void clear();
 
-  /**
-   * Order: system property, ServiceLoader, file store. Resolved once and not re-read: this decides
-   * who receives the refresh token inside a JVM shared with game code and mods. The property is
-   * snapshotted at class load and the ServiceLoader is pinned to our loader, so a META-INF/services
-   * entry in a game jar cannot claim it.
-   */
-  static CredentialStore resolve() {
-    return Holder.resolve();
-  }
-
-  final class Holder {
-
-    /** Snapshotted at class-load so a later {@code setProperty} cannot redirect us. */
-    private static final String OVERRIDE = System.getProperty("frenchpress.credentialStore", "");
-
-    private static volatile CredentialStore instance;
-
-    private Holder() {}
-
+    /**
+     * Order: system property, ServiceLoader, file store. Resolved once and not re-read: this decides
+     * who receives the refresh token inside a JVM shared with game code and mods. The property is
+     * snapshotted at class load and the ServiceLoader is pinned to our loader, so a META-INF/services
+     * entry in a game jar cannot claim it.
+     */
     static CredentialStore resolve() {
-      CredentialStore resolved = instance;
-      if (resolved != null) return resolved;
-      synchronized (Holder.class) {
-        if (instance == null) instance = create();
-        return instance;
-      }
+        return Holder.resolve();
     }
 
-    private static CredentialStore create() {
-      if (!OVERRIDE.isEmpty()) {
-        try {
-          return (CredentialStore) Class.forName(OVERRIDE).getDeclaredConstructor().newInstance();
-        } catch (Throwable t) {
-          Logger.getLogger(CredentialStore.class.getName())
-              .log(
-                  Level.WARNING,
-                  "[frenchpress] credentialStore '"
-                      + OVERRIDE
-                      + "' failed to load; falling back to default",
-                  t);
+    final class Holder {
+
+        /** Snapshotted at class-load so a later {@code setProperty} cannot redirect us. */
+        private static final String OVERRIDE = System.getProperty("frenchpress.credentialStore", "");
+
+        private static volatile CredentialStore instance;
+
+        private Holder() {}
+
+        static CredentialStore resolve() {
+            CredentialStore resolved = instance;
+            if (resolved != null) return resolved;
+            synchronized (Holder.class) {
+                if (instance == null) instance = create();
+                return instance;
+            }
         }
-      }
-      try {
-        // Own loader: the thread-context one is the game's, so any jar on its classpath could claim
-        // the store.
-        var it =
-            java.util.ServiceLoader.load(
-                    CredentialStore.class, CredentialStore.class.getClassLoader())
-                .iterator();
-        if (it.hasNext()) return it.next();
-      } catch (Throwable t) {
-        Logger.getLogger(CredentialStore.class.getName())
-            .log(Level.SEVERE, "[frenchpress] ServiceLoader for CredentialStore failed", t);
-      }
-      return new FileCredentialStore();
+
+        private static CredentialStore create() {
+            if (!OVERRIDE.isEmpty()) {
+                try {
+                    return (CredentialStore)
+                            Class.forName(OVERRIDE).getDeclaredConstructor().newInstance();
+                } catch (Throwable t) {
+                    Logger.getLogger(CredentialStore.class.getName())
+                            .log(
+                                    Level.WARNING,
+                                    "[frenchpress] credentialStore '"
+                                            + OVERRIDE
+                                            + "' failed to load; falling back to default",
+                                    t);
+                }
+            }
+            try {
+                // Own loader: the thread-context one is the game's, so any jar on its classpath could claim
+                // the store.
+                var it = java.util.ServiceLoader.load(CredentialStore.class, CredentialStore.class.getClassLoader())
+                        .iterator();
+                if (it.hasNext()) return it.next();
+            } catch (Throwable t) {
+                Logger.getLogger(CredentialStore.class.getName())
+                        .log(Level.SEVERE, "[frenchpress] ServiceLoader for CredentialStore failed", t);
+            }
+            return new FileCredentialStore();
+        }
     }
-  }
 }
