@@ -7,6 +7,8 @@ import in.dragonbra.javasteam.steam.authentication.AuthenticationException;
 import in.dragonbra.javasteam.steam.authentication.CredentialsAuthSession;
 import in.dragonbra.javasteam.steam.authentication.IAuthenticator;
 import in.dragonbra.javasteam.steam.authentication.QrAuthSession;
+import in.dragonbra.javasteam.steam.handlers.steamapps.SteamApps;
+import in.dragonbra.javasteam.steam.handlers.steamapps.callback.FreeLicenseCallback;
 import in.dragonbra.javasteam.steam.handlers.steamauthticket.SteamAuthTicket;
 import in.dragonbra.javasteam.steam.handlers.steamauthticket.TicketInfo;
 import in.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails;
@@ -661,7 +663,7 @@ public final class SteamSession {
         }
         TicketInfo info = null;
         try {
-            info = authTicket.getAuthSessionTicket(SK_APPID).get(30, TimeUnit.SECONDS);
+            info = fetchTicket();
             byte[] bytes = info.getTicket();
             if (bytes == null) {
                 log.severe("[frenchpress] Steam returned an empty auth ticket");
@@ -704,6 +706,34 @@ public final class SteamSession {
                 }
             }
             return 0;
+        }
+    }
+
+    /** AccessDenied usually means the free-to-play app was never added to the account: grant it and retry once. */
+    private TicketInfo fetchTicket() throws Exception {
+        try {
+            return authTicket.getAuthSessionTicket(SK_APPID).get(30, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            if (!String.valueOf(e).contains("AccessDenied") || !requestFreeLicense()) {
+                throw e;
+            }
+            return authTicket.getAuthSessionTicket(SK_APPID).get(30, TimeUnit.SECONDS);
+        }
+    }
+
+    private boolean requestFreeLicense() {
+        SteamApps apps = client.getHandler(SteamApps.class);
+        if (apps == null) {
+            return false;
+        }
+        try {
+            FreeLicenseCallback cb = apps.requestFreeLicense(SK_APPID).toFuture().get(30, TimeUnit.SECONDS);
+            boolean ok = cb.getResult() == EResult.OK && cb.getGrantedApps().contains(SK_APPID);
+            log.info("[frenchpress] free license request for " + SK_APPID + ": " + cb.getResult() + ", granted=" + ok);
+            return ok;
+        } catch (Exception e) {
+            log.log(Level.WARNING, "[frenchpress] free license request failed", e);
+            return false;
         }
     }
 
