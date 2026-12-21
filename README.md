@@ -34,9 +34,9 @@ java --class-path frenchpress.jar:all:other:required:Spiral:Knights:JAR:files \
 
 ## Signing in
 
-frenchpress never asks for a Steam username or password. On first launch (or after a
-stored token expires or is revoked) it signs in through a QR code approved in the Steam
-mobile app. It tries, in order:
+On first launch (or after a stored token expires or is revoked) frenchpress signs in through a QR
+code approved in the Steam mobile app, or, if the host offers it, a username and password form.
+It tries, in order:
 
 1. Stored token : Written automatically after a successful sign-in; silent.
 2. QR code : Shown through a `CredentialPrompt`. The user scans it with the Steam mobile
@@ -44,9 +44,14 @@ mobile app. It tries, in order:
    challenge while it waits and frenchpress hands each new one to the prompt. A connection
    that drops before the user approves is restarted with a fresh code. The whole wait is
    capped at 5 minutes.
+3. Username and password : Only when the host's prompt asks for it
+   (`isPasswordSignInRequested`). Nothing connects until the form is submitted; a Steam Guard
+   code is asked for when needed. The password is kept in memory only, and just the refresh
+   token is stored. Going back to the QR code is not a cancel.
 
-A `CredentialPrompt` has three methods: `showSignIn(url, qrModules)`, `hideSignIn()` and
-`isSignInCancelled()`. `qrModules` is the code as text, one row per line, `1` for a dark
+A `CredentialPrompt` has three required methods, `showSignIn(url, qrModules)`, `hideSignIn()` and
+`isSignInCancelled()`, and optional ones for the password form (`isPasswordSignInRequested`,
+`showCredentialsForm`, `takeCredentials`, `showGuardCodeForm`, `takeGuardCode`). `qrModules` is the code as text, one row per line, `1` for a dark
 module and `0` for a light one, with no quiet zone, so hosts draw it with their own
 margin. Desktop JVMs get a Swing window automatically. Android and iOS hosts call
 `CredentialPrompt.register(impl)` early (or name a class with
@@ -55,6 +60,9 @@ margin. Desktop JVMs get a Swing window automatically. Android and iOS hosts cal
 A host can run the sign-in before the game starts, then disconnect and let the game's own copy log on
 from the stored token. If that early sign-in was cancelled or failed, the host sets
 `-Dfrenchpress.signInDeclined=true` so the game's copy does not show the QR code a second time.
+
+If Steam refuses the game's auth ticket (AccessDenied), frenchpress asks for the game's free
+license once and retries the ticket.
 
 Cancelling, or a sign-in that runs out of time, skips Steam entirely and lets Spiral
 Knights proceed with a Three Rings / Grey Havens web account.
@@ -82,8 +90,8 @@ That shapes what it does:
   envelope authenticates nothing in its non-HMAC mode, the HMAC mode decrypts before it
   verifies, and its IV carries 24 bits of entropy. `CryptoHelper` matches upstream
   JavaSteam byte for byte here on purpose; see the javadoc on `symmetricDecrypt`.
-- **No Steam password is ever handled.** Sign-in is approved in the Steam mobile app, so the
-  password stays there.
+- **A Steam password is handled only through the optional form,** in memory for the length of
+  the sign-in and never stored; the QR route never sees it.
 
 Run the tests (`mvn test`) after touching anything above; the credential store and both
 crypto shims have round-trip and tamper-rejection coverage.
