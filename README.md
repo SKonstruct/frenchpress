@@ -105,3 +105,11 @@ Three Rings Design / Grey Havens
 
 Longi94 and Contributors
 - [JavaSteam](https://github.com/Longi94/JavaSteam) : Java port of SteamKit2
+
+## License
+
+Copyright (c) 2026 Noxwell (Beebono), SirDank and SKonstruct contributors.
+
+This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not
+distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. See [LICENSE](LICENSE); code from other projects keeps its own licence, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Versions published before this change stay under the MIT License.
