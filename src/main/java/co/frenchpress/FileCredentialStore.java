@@ -68,7 +68,7 @@ public final class FileCredentialStore implements CredentialStore {
             String plain = decryptWith(currentKey(), blob);
             if (plain != null) return plain;
 
-            // Migrates the AES-128 or plaintext formats; anything else failed authentication and is
+            // Migrates the AES-128 format; anything else, plaintext included, failed authentication and is
             // discarded.
             String migrated = readLegacy(blob);
             if (migrated == null) {
@@ -158,9 +158,13 @@ public final class FileCredentialStore implements CredentialStore {
             Preferences prefs = prefs();
             String encoded = prefs.get(PREF_KEY, null);
             if (encoded != null) {
-                byte[] decoded = BASE64_DECODER.decode(encoded);
-                cachedKey = new SecretKeySpec(decoded, "AES");
-                return cachedKey;
+                try {
+                    cachedKey = new SecretKeySpec(BASE64_DECODER.decode(encoded), "AES");
+                    return cachedKey;
+                } catch (IllegalArgumentException e) {
+                    // A damaged entry would otherwise fail every load and save from now on.
+                    log.log(Level.WARNING, "the credential key is damaged; making a new one", e);
+                }
             }
             KeyGenerator keyGen = KeyGenerator.getInstance("AES");
             keyGen.init(256);
@@ -187,8 +191,7 @@ public final class FileCredentialStore implements CredentialStore {
             String plain = decryptWith(new SecretKeySpec(decoded, "AES"), blob);
             if (plain != null) return plain;
         }
-        // Pre-encryption installs stored Properties text verbatim; accept only that shape.
-        return blob.contains("refreshToken=") ? blob : null;
+        return null;
     }
 
     private static String decryptWith(SecretKey key, String blob) {

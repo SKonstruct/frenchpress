@@ -18,6 +18,8 @@ import in.dragonbra.javasteam.steam.steamclient.SteamClient;
 import in.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager;
 import in.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback;
 import in.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback;
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Method;
@@ -140,7 +142,6 @@ public final class SteamSession {
         StoredCreds saved = StoredCreds.parse(store.load());
         if (saved != null) {
             log.info("[frenchpress] trying stored refresh token (account len=" + saved.account.length() + ")");
-            lastLogonFailure = null;
             SteamSession s;
             setKeepAlive(true);
             try {
@@ -195,6 +196,12 @@ public final class SteamSession {
                 qrAttempts++;
                 Attempt a = attempt(store, null, prompt, deadline, null);
                 if (a.session != null) return a.session;
+                if (a.approved != null) {
+                    SteamSession s = logOnAgain(store, a.approved, prompt, deadline);
+                    if (s != null) return s;
+                    if (store.load() != null) break; // kept for the next launch
+                    continue;
+                }
                 if (a.password) continue;
                 if (!a.restart || prompt.isSignInCancelled() || System.nanoTime() >= deadline) break;
                 log.info("[frenchpress] sign-in connection dropped before approval; starting a new QR code ("
@@ -202,7 +209,8 @@ public final class SteamSession {
                         + "/"
                         + QR_MAX_ATTEMPTS
                         + ")");
-                Thread.sleep(QR_RESTART_DELAY_MS);
+                // Grows, so a phone that is briefly offline does not spend every code at once.
+                Thread.sleep(QR_RESTART_DELAY_MS * qrAttempts);
             }
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
@@ -214,7 +222,26 @@ public final class SteamSession {
                 log.log(Level.WARNING, "[frenchpress] hiding the sign-in UI failed", t);
             }
         }
+        // Cancel means a web account, even if the sign-in was approved just before it.
+        if (prompt.isSignInCancelled()) store.clear();
         emitLaunchStatus("Steam sign-in did not complete; continuing without Steam");
+        return null;
+    }
+
+    /** Retries a logon cut off after the user approved it, rather than asking again; clears a refused token. */
+    private static SteamSession logOnAgain(
+            CredentialStore store, StoredCreds approved, CredentialPrompt prompt, long deadlineNanos)
+            throws InterruptedException {
+        for (int n = 1; n <= QR_MAX_ATTEMPTS; n++) {
+            if (isDefinitiveRejection(lastLogonFailure)
+                    || prompt.isSignInCancelled()
+                    || System.nanoTime() >= deadlineNanos) break;
+            Thread.sleep(QR_RESTART_DELAY_MS * n);
+            SteamSession s = attempt(store, approved, null, 0, null).session;
+            if (s != null) return s;
+        }
+        // Steam answered and refused, so a kept token could hide the QR code for good; only silence keeps it.
+        if (lastLogonFailure != null) store.clear();
         return null;
     }
 
@@ -248,13 +275,20 @@ public final class SteamSession {
             Attempt a = null;
             for (int n = 1; n <= QR_MAX_ATTEMPTS; n++) {
                 a = attempt(store, null, prompt, deadline, creds);
-                if (a.session != null || !a.restart || prompt.isSignInCancelled() || System.nanoTime() >= deadline)
-                    break;
-                Thread.sleep(QR_RESTART_DELAY_MS);
+                if (a.session != null
+                        || a.approved != null
+                        || !a.restart
+                        || prompt.isSignInCancelled()
+                        || System.nanoTime() >= deadline) break;
+                Thread.sleep(QR_RESTART_DELAY_MS * n);
             }
             creds[0] = null;
             creds[1] = null;
             if (a.session != null) return new PasswordResult(a.session, false);
+            if (a.approved != null) {
+                SteamSession s = logOnAgain(store, a.approved, prompt, deadline);
+                if (s != null || store.load() != null) return new PasswordResult(s, false);
+            }
             if (prompt.isSignInCancelled()) return new PasswordResult(null, false);
             if (!prompt.isPasswordSignInRequested()) return new PasswordResult(null, true);
             failure = a.failure != null ? a.failure : "other";
@@ -277,8 +311,14 @@ public final class SteamSession {
         final boolean restart; // a QR sign-in lost its connection before the user approved
         final boolean password; // the user asked for a username and password while the QR code was up
         final String failure; // why a username/password sign-in was refused, else null
+        final StoredCreds approved; // approved by the user but the logon did not finish, else null
 
         Attempt(SteamSession session, boolean restart, boolean password, String failure) {
+            this(session, restart, password, failure, null);
+        }
+
+        Attempt(SteamSession session, boolean restart, boolean password, String failure, StoredCreds approved) {
+            this.approved = approved;
             this.session = session;
             this.restart = restart;
             this.password = password;
@@ -334,12 +374,15 @@ public final class SteamSession {
         }
 
         SteamSession session = new SteamSession(client, manager, steamUser, authTicket);
+        lastLogonFailure = null;
+        // The disconnect callback lives as long as the game, so it must not capture the token.
+        final boolean fresh = saved == null;
         CountDownLatch done = new CountDownLatch(1);
         final boolean[] ok = {false};
         final boolean[] restart = {false};
         final boolean[] password = {false};
         final String[] failure = {null};
-        final StoredCreds[] toPersist = {null};
+        final StoredCreds[] approved = {null};
         // Only read once a prompt exists, never on the token path.
         // Set when this attempt returns, so a Guard-code poller it started cannot outlive it and take
         // the next attempt's code.
@@ -348,7 +391,7 @@ public final class SteamSession {
                 ? () -> ended.get() || prompt.isSignInCancelled() || !prompt.isPasswordSignInRequested()
                 : () -> ended.get() || prompt.isSignInCancelled() || prompt.isPasswordSignInRequested();
 
-        manager.subscribe(ConnectedCallback.class, cb -> {
+        Closeable onConnected = manager.subscribe(ConnectedCallback.class, cb -> {
             try {
                 if (saved != null) {
                     log.info("[frenchpress] ConnectedCallback; logging on with stored token");
@@ -388,7 +431,10 @@ public final class SteamSession {
                     poll = awaitCancellable(qr.pollingWaitForResult(), abort, deadlineNanos);
                 }
 
-                toPersist[0] = new StoredCreds(poll.getAccountName(), poll.getRefreshToken());
+                approved[0] = new StoredCreds(poll.getAccountName(), poll.getRefreshToken());
+                // Saved before the logon, so a dropped connection cannot lose an approved sign-in.
+                store.save(approved[0].serialize());
+                log.info("[frenchpress] persisted refresh token for future launches");
 
                 LogOnDetails logon = new LogOnDetails();
                 logon.setUsername(poll.getAccountName());
@@ -420,7 +466,7 @@ public final class SteamSession {
             }
         });
 
-        manager.subscribe(LoggedOnCallback.class, cb -> {
+        Closeable onLoggedOn = manager.subscribe(LoggedOnCallback.class, cb -> {
             log.info("[frenchpress] LoggedOnCallback result=" + cb.getResult());
             if (cb.getResult() != EResult.OK) {
                 lastLogonFailure = cb.getResult();
@@ -431,17 +477,17 @@ public final class SteamSession {
             emitLaunchStatus("Signed in to Steam");
             session.steamId =
                     cb.getClientSteamID() != null ? cb.getClientSteamID().convertToUInt64() : 0L;
-            if (toPersist[0] != null) {
-                store.save(toPersist[0].serialize());
-                log.info("[frenchpress] persisted refresh token for future launches");
-            }
             ok[0] = true;
             done.countDown();
         });
 
         manager.subscribe(DisconnectedCallback.class, cb -> {
             log.info("[frenchpress] DisconnectedCallback userInitiated=" + cb.isUserInitiated());
-            if (done.getCount() > 0) done.countDown();
+            if (done.getCount() > 0) {
+                // A connection lost mid sign-in is worth another code, like a failed auth flow.
+                if (!cb.isUserInitiated()) restart[0] = fresh;
+                done.countDown();
+            }
         });
 
         ExecutorService pumpExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -458,7 +504,8 @@ public final class SteamSession {
                     manager.runWaitCallbacks(1000L);
                 }
             } catch (Throwable t) {
-                log.log(Level.SEVERE, "[frenchpress] callback pump died", t);
+                // disconnect() ends the pump by interrupting it: not a failure.
+                if (session.running) log.log(Level.SEVERE, "[frenchpress] callback pump died", t);
                 done.countDown();
             }
         });
@@ -483,11 +530,21 @@ public final class SteamSession {
             log.log(Level.WARNING, "[frenchpress] connect failed", e);
         }
         ended.set(true);
+        // The pump runs on for the whole game: left subscribed, these keep the token reachable and a later
+        // reconnect would raise the sign-in screen over it.
+        try {
+            onConnected.close();
+            onLoggedOn.close();
+        } catch (IOException e) {
+            log.log(Level.WARNING, "[frenchpress] could not drop the sign-in callbacks", e);
+        }
+        StoredCreds unfinished = approved[0];
+        approved[0] = null;
 
         if (!ok[0]) {
             log.warning("[frenchpress] attempt() returning null (auth not OK)");
             session.disconnect();
-            return new Attempt(null, restart[0], password[0], failure[0]);
+            return new Attempt(null, restart[0], password[0], failure[0], unfinished);
         }
         log.info("[frenchpress] attempt() returning session; steamID=" + session.steamId);
         return new Attempt(session, false, false, null);
@@ -661,6 +718,27 @@ public final class SteamSession {
             log.severe("[frenchpress] getAuthSessionTicket called with a null buffer");
             return 0;
         }
+        // The connection does not survive a network change; the stored token reopens it without any UI.
+        SteamSession live = client.isConnected() ? this : reconnect();
+        return live != null ? live.issueTicket(out) : 0;
+    }
+
+    private static synchronized SteamSession reconnect() {
+        SteamSession current = INSTANCE;
+        if (current.client.isConnected()) return current;
+        CredentialStore store = CredentialStore.resolve();
+        StoredCreds saved = StoredCreds.parse(store.load());
+        if (saved == null) return null;
+        log.info("[frenchpress] Steam connection lost; signing in again with the stored token");
+        SteamSession next = attempt(store, saved, null, 0, null).session;
+        if (next != null) {
+            INSTANCE = next;
+            current.disconnect();
+        }
+        return next;
+    }
+
+    private int issueTicket(ByteBuffer out) {
         TicketInfo info = null;
         try {
             info = fetchTicket();

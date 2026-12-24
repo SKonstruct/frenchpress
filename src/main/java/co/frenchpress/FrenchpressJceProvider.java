@@ -19,7 +19,9 @@ public final class FrenchpressJceProvider extends Provider {
     }
 
     public static synchronized void ensureRegistered() {
-        if (Security.getProvider(NAME) == null) {
+        // Security is JVM-wide: a copy registered by another class loader, closed since, cannot load its cipher.
+        if (!(Security.getProvider(NAME) instanceof FrenchpressJceProvider)) {
+            Security.removeProvider(NAME);
             Security.addProvider(new FrenchpressJceProvider());
         }
     }

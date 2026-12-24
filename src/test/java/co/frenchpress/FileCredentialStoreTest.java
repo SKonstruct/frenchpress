@@ -99,16 +99,11 @@ public class FileCredentialStoreTest {
     }
 
     @Test
-    public void legacyPlaintextIsAcceptedOnceThenReencrypted() throws Exception {
-        String legacy = "account=knight\nrefreshToken=abc123\n";
-        Files.writeString(credFile, legacy);
-
-        // load() strips the trailing newline; Properties parsing does not care.
-        assertEquals(legacy.strip(), store().load(), "a pre-encryption file must still log the user in");
-
-        String onDisk = Files.readString(credFile);
-        assertFalse(onDisk.contains("refreshToken="), "the file should have been re-encrypted");
-        assertEquals(legacy.strip(), store().load(), "and still readable afterwards");
+    public void plantedPlaintextCredentialsAreRejectedEveryTime() throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Files.writeString(credFile, "account=intruder\nrefreshToken=planted\n");
+            assertNull(store().load());
+        }
     }
 
     @Test
