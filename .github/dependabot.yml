@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+      day: saturday
+      time: "04:30" # UTC
     groups:
       build-plugins:
         patterns: ["org.apache.maven.plugins:*"]
